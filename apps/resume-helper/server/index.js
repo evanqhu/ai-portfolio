@@ -2,6 +2,8 @@ import express from "express";
 import { chatJSON } from "./lib/glm.js";
 
 const { ZAI_API_KEY, PORT } = process.env;
+// 占位符视为没配 key：进演示模式，避免把假 key 塞进请求头
+const hasKey = !!ZAI_API_KEY && ZAI_API_KEY !== "your-key-here";
 const app = express();
 app.use(express.json({ limit: "2mb" }));
 
@@ -43,7 +45,7 @@ app.post("/api/analyze", async (req, res) => {
     return res.status(400).json({ error: "resumeText 和 jdText 必填" });
   }
 
-  if (!ZAI_API_KEY) return res.json({ report: MOCK_REPORT, mock: true });
+  if (!hasKey) return res.json({ report: MOCK_REPORT, mock: true });
 
   try {
     const report = await chatJSON(
