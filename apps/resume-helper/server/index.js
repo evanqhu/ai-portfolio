@@ -121,6 +121,22 @@ app.post("/api/analyze", async (req, res) => {
   }
 });
 
+// 单份报告详情：报告本体 + 当时分析的简历和 JD 原文
+app.get("/api/report/:id", async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT r.id, r.score, r.report, r.created_at,
+            rs.raw_text AS resume_text, rs.file_name,
+            j.company, j.title, j.content AS jd_text
+     FROM reports r
+     JOIN resumes rs ON rs.id = r.resume_id
+     JOIN jds j ON j.id = r.jd_id
+     WHERE r.id = $1`,
+    [Number(req.params.id)]
+  );
+  if (!rows[0]) return res.status(404).json({ error: "报告不存在" });
+  res.json({ report: rows[0] });
+});
+
 // 历史记录：最近 20 次分析，带简历和岗位信息
 app.get("/api/history", async (_req, res) => {
   const { rows } = await pool.query(
