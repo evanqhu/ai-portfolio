@@ -57,7 +57,7 @@ while (running) {
       "Content-Type": "application/json",
       Authorization: `Bearer ${ZAI_API_KEY}`,
     },
-    body: JSON.stringify({ model: GLM_MODEL, messages }),
+    body: JSON.stringify({ model: GLM_MODEL, messages, stream: true }),
   });
 
   if (!res.ok) {
@@ -65,19 +65,64 @@ while (running) {
     continue;
   }
 
-  const data = await res.json();
-  const reply = data.choices[0].message.content;
+  // stream: true 时，响应体是陆续到达的 SSE 事件。每条事件由一个空行结束。
+  let reply = "";  // 已收到的回复正文，最后整条存进对话历史。
+  let usage;       // 用量可能在靠后的事件里单独发来，先记下来。
+  let buffer = ""; // 上一个网络块末尾还没拼完整的事件。
+  output.write("GLM > "); // write 不会自动换行，后面的文字可以直接接上。
 
-  // ③ 把回复也追加进历史 —— 所以下一轮它"记得"上一轮
-  messages.push({ role: "assistant", content: reply });
+  try {
+    // 给外层循环起个名字，内层收到结束信号时可以直接退出整个读取过程。
+    streamLoop:
+    for await (const chunk of res.body.pipeThrough(new TextDecoderStream())) {
+      // TextDecoderStream 把字节转成文本，也能拼好被拆到两个网络块里的中文字符。
+      // 网络块可能装着多条事件，也可能只有半条。先和上次留下的文本拼起来。
+      buffer += chunk;
+      const events = buffer.split(/\r?\n\r?\n/); // 按空行切分，兼容 LF 和 CRLF。
+      // 最后一段后面没有空行，留到下一块再处理。如果恰好以空行结尾，它就是空字符串。
+      buffer = events.pop();
 
-  // 观察：输入 token 每轮都在涨——因为整段历史被重新发送，这就是"记忆"的成本
-  if (data.usage) {
-    totalTokens += data.usage.total_tokens ?? 0;
-    console.log(`   · tokens：输入 ${data.usage.prompt_tokens} / 输出 ${data.usage.completion_tokens} / 累计 ${totalTokens}`);
+      for (const event of events) {
+        // SSE 把正文放在 data: 行里。去掉前缀和紧跟的一个空格，多行用换行符拼回去。
+        const payload = event
+          .split(/\r?\n/)
+          .filter((line) => line.startsWith("data:"))
+          .map((line) => line.slice(5).replace(/^ /, ""))
+          .join("\n");
+
+        // 没有正文的事件直接跳过。[DONE] 是结束标记，要在 JSON.parse 之前处理。
+        if (!payload) continue;
+        if (payload === "[DONE]") break streamLoop;
+
+        const data = JSON.parse(payload);
+        if (data.error) throw new Error(data.error.message ?? "服务端返回错误");
+
+        // delta.content 是本次新增的文字。有些事件只带角色、结束原因或用量。
+        // 例如先收到「你」，再收到「好」，终端会逐段显示，reply 最后是「你好」。
+        const text = data.choices?.[0]?.delta?.content;
+        if (text) {
+          output.write(text);
+          reply += text;
+        }
+        if (data.usage) usage = data.usage;
+      }
+    }
+  } catch (error) {
+    // 已显示的片段会留在终端。continue 回到输入提示，跳过下面保存助手回复的代码。
+    console.error(`\n读取流式响应失败：${error.message}\n`);
+    continue;
   }
 
-  console.log(`GLM > ${reply}\n`);
+  output.write("\n"); // 回复片段都写完了，现在手动换行。
+
+  // ③ reply 已经拼成完整回复，下一轮请求会把它和其他历史消息一起发给 GLM。
+  messages.push({ role: "assistant", content: reply });
+
+  if (usage) {
+    totalTokens += usage.total_tokens ?? 0;
+    console.log(`   · tokens：输入 ${usage.prompt_tokens} / 输出 ${usage.completion_tokens} / 累计 ${totalTokens}`);
+  }
+  console.log();
 }
 
 rl.close();
