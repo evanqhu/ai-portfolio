@@ -26,14 +26,21 @@ const rl = readline.createInterface({ input, output });
 console.log(`已连接 ${GLM_MODEL}，直接输入开始聊天，/exit 退出\n`);
 
 while (true) {
-  const userText = await rl.question("你 > ");
-  if (!userText.trim()) continue;      // 空输入跳过
+  const userText = (await rl.question("你 > ")).trim();
+  if (!userText) continue;             // 空输入跳过
   if (userText === "/exit") break;     // 退出
 
-  // /clear 命令
-  if (userText === '/clear') {
-    messages.splice(1);
-    console.log(`Messages cleared!`, messages);
+  // 命令分发：以 / 开头的输入是命令，不发给模型
+  if (userText.startsWith("/")) {
+    const [cmd] = userText.split(/\s+/);
+    switch (cmd) {
+      case "/clear":
+        messages.splice(1); // 保留 index 0 的 system prompt，只清对话历史
+        console.log(`已清空对话历史（当前 ${messages.length} 条）\n`);
+        break;
+      default:
+        console.log(`未知命令 ${cmd}，可用：/clear /exit\n`);
+    }
     continue;
   }
 
