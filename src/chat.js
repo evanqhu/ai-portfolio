@@ -1,21 +1,59 @@
 #!/usr/bin/env node
-// M1 练习：多轮对话 CLI —— 你的作业，TODO 都留给你
-// 运行：npm start
-// 目标：退出前，模型能记住本次会话说过的所有内容
+// M1 · 多轮对话 CLI —— 小兰写的示范版
+// 运行：npm start    退出：输入 /exit
+// 每一行都值得读：多轮对话没有任何魔法，核心就是 26 行处的那个数组
 
-// TODO 1: 读取环境变量 ZAI_API_KEY / GLM_BASE / GLM_MODEL
-//   提示：npm start 已经用 node --env-file=.env 把它们塞进 process.env
+import readline from "node:readline/promises";
+import { stdin as input, stdout as output } from "node:process";
 
-// TODO 2: 维护 messages 数组 —— 这就是"记忆"的全部秘密
-//   初始放一条 { role: "system", content: "你是一个简洁的中文助手" }
-//   每轮：push 用户输入 -> 把整个数组发给 API -> 把回复 push 回去
+// npm start 里的 --env-file=.env 会把 .env 的变量注入 process.env
+const { ZAI_API_KEY, GLM_BASE, GLM_MODEL } = process.env;
 
-// TODO 3: 用 readline 实现循环问答（输入 /exit 退出）
-//   提示：import readline from "node:readline/promises"
+if (!ZAI_API_KEY) {
+  console.error("没找到 ZAI_API_KEY：先 cp .env.example .env 并填入你的 key");
+  process.exit(1);
+}
 
-// TODO 4: 调 GLM 的对话接口
-//   POST `${GLM_BASE}/chat/completions`
-//   body: { model, messages, stream: false }
-//   鉴权：Authorization: Bearer ${ZAI_API_KEY}
+// ★ 多轮对话的全部秘密：一个数组。
+// 模型本身没有记忆，每次请求把"整段对话历史"发过去，它就显得记得你。
+const messages = [
+  { role: "system", content: "你是一个简洁的中文助手，回答控制在三句话以内。" },
+];
 
-console.log("M1 骨架已就位 —— 打开 src/chat.js，按 TODO 实现多轮对话");
+const rl = readline.createInterface({ input, output });
+console.log(`已连接 ${GLM_MODEL}，直接输入开始聊天，/exit 退出\n`);
+
+while (true) {
+  const userText = await rl.question("你 > ");
+  if (!userText.trim()) continue;      // 空输入跳过
+  if (userText === "/exit") break;     // 退出
+
+  // ① 把这轮用户的话追加进历史
+  messages.push({ role: "user", content: userText });
+
+  // ② 把【整个历史】发给 GLM —— 注意发的是 messages 全量，不是只有这一句
+  const res = await fetch(`${GLM_BASE}/chat/completions`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${ZAI_API_KEY}`,
+    },
+    body: JSON.stringify({ model: GLM_MODEL, messages }),
+  });
+
+  if (!res.ok) {
+    console.log("请求失败:", res.status, await res.text());
+    continue;
+  }
+
+  const data = await res.json();
+  const reply = data.choices[0].message.content;
+
+  // ③ 把回复也追加进历史 —— 所以下一轮它"记得"上一轮
+  messages.push({ role: "assistant", content: reply });
+
+  console.log(`GLM > ${reply}\n`);
+}
+
+rl.close();
+console.log("下次见 🦉");
