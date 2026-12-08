@@ -1,9 +1,13 @@
 import express from "express";
+import pg from "pg";
 import { chatJSON } from "./lib/glm.js";
 
 const { ZAI_API_KEY, PORT } = process.env;
+// 没配 DATABASE_URL 时默认连本机同名库
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL ?? "postgres:///resume_helper" });
 // 占位符视为没配 key：进演示模式，避免把假 key 塞进请求头
 const hasKey = !!ZAI_API_KEY && ZAI_API_KEY !== "your-key-here";
+
 const app = express();
 app.use(express.json({ limit: "2mb" }));
 
@@ -39,23 +43,77 @@ const MOCK_REPORT = {
   interviewQuestions: ["介绍一下你最满意的项目", "如何做首屏性能优化"],
 };
 
+// 一次分析的入库动作：JD、简历、报告三连
+async function saveAnalysis(resumeText, jdText, report) {
+  const jdRow = await pool.query(
+    "INSERT INTO jds (company, title, content) VALUES ($1,$2,$3) RETURNING id",
+    ["未填写", "目标岗位", jdText]
+  );
+  const resumeRow = await pool.query(
+    "INSERT INTO resumes (file_name, file_type, file_path, raw_text) VALUES ($1,$2,$3,$4) RETURNING id",
+    ["粘贴文本", "text", "none", resumeText]
+  );
+  await pool.query(
+    "INSERT INTO reports (resume_id, jd_id, score, report) VALUES ($1,$2,$3,$4)",
+    [resumeRow.rows[0].id, jdRow.rows[0].id, report.score ?? 0, report]
+  );
+}
+
 app.post("/api/analyze", async (req, res) => {
   const { resumeText, jdText } = req.body ?? {};
   if (!resumeText || !jdText) {
     return res.status(400).json({ error: "resumeText 和 jdText 必填" });
   }
 
-  if (!hasKey) return res.json({ report: MOCK_REPORT, mock: true });
+  if (!hasKey) {
+    // 演示模式：也走完整入库流程，保证数据闭环
+    try {
+      await saveAnalysis(resumeText, jdText, MOCK_REPORT);
+      return res.json({ report: MOCK_REPORT, mock: true });
+    } catch (err) {
+      return res.status(500).json({ error: err.message });
+    }
+  }
+
+  // ① 入库：JD 和简历先各存一条，拿到 id
+  const jdRow = await pool.query(
+    "INSERT INTO jds (company, title, content) VALUES ($1,$2,$3) RETURNING id",
+    ["未填写", "目标岗位", jdText]
+  );
+  const resumeRow = await pool.query(
+    "INSERT INTO resumes (file_name, file_type, file_path, raw_text) VALUES ($1,$2,$3,$4) RETURNING id",
+    ["粘贴文本", "text", "none", resumeText]
+  );
 
   try {
+    // ② 调 GLM 生成报告
     const report = await chatJSON(
       ANALYZE_SYSTEM,
       `【简历】\n${resumeText}\n\n【目标职位 JD】\n${jdText}`
     );
+
+    // ③ 报告入库：外键关联到简历和 JD，score 提出来方便排序
+    await pool.query(
+      "INSERT INTO reports (resume_id, jd_id, score, report) VALUES ($1,$2,$3,$4)",
+      [resumeRow.rows[0].id, jdRow.rows[0].id, report.score ?? 0, report]
+    );
+
     res.json({ report });
   } catch (err) {
     res.status(502).json({ error: err.message });
   }
+});
+
+// 历史记录：最近 20 次分析，带简历和岗位信息
+app.get("/api/history", async (_req, res) => {
+  const { rows } = await pool.query(
+    `SELECT r.id, rs.file_name, j.company, j.title, r.score, r.created_at
+     FROM reports r
+     JOIN resumes rs ON rs.id = r.resume_id
+     JOIN jds j ON j.id = r.jd_id
+     ORDER BY r.created_at DESC LIMIT 20`
+  );
+  res.json({ history: rows });
 });
 
 const port = PORT ?? 8787;
