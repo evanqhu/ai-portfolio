@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import "./App.css";
 
 interface Report {
@@ -11,6 +11,15 @@ interface Report {
   extracted?: { company: string | null; title: string | null };
 }
 
+interface HistoryItem {
+  id: number;
+  file_name: string;
+  company: string;
+  title: string;
+  score: number;
+  created_at: string;
+}
+
 export default function App() {
   const [resumeText, setResumeText] = useState("");
   const [jdText, setJdText] = useState("");
@@ -18,9 +27,25 @@ export default function App() {
   const [title, setTitle] = useState("");
   const [sourceUrl, setSourceUrl] = useState("");
   const [report, setReport] = useState<Report | null>(null);
+  const [history, setHistory] = useState<HistoryItem[]>([]);
   const [mock, setMock] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+
+  async function loadHistory() {
+    try {
+      const res = await fetch("/api/history");
+      const data = await res.json();
+      setHistory(data.history ?? []);
+    } catch {
+      // 历史列表不是关键路径，失败就静默
+    }
+  }
+
+  // 页面打开时拉一次历史
+  useEffect(() => {
+    loadHistory();
+  }, []);
 
   async function analyze() {
     if (!resumeText.trim() || !jdText.trim()) {
@@ -42,12 +67,13 @@ export default function App() {
       }
       setReport(data.report);
       setMock(!!data.mock);
-      // AI 提取的预填逻辑：只填空着的框，手填的优先（Human-in-the-loop）
+      // AI 提取预填：只填空着的框，手填的优先（Human-in-the-loop）
       const extracted = data.report.extracted;
       if (extracted) {
         if (!company && extracted.company) setCompany(extracted.company);
         if (!title && extracted.title) setTitle(extracted.title);
       }
+      loadHistory(); // 新分析入库后刷新历史
     } catch (err) {
       setError("请求失败：" + err);
     } finally {
@@ -121,6 +147,32 @@ export default function App() {
             </ul>
           </section>
         </div>
+      )}
+
+      {history.length > 0 && (
+        <section>
+          <h2>历史分析</h2>
+          <table className="history">
+            <thead>
+              <tr>
+                <th>公司</th>
+                <th>岗位</th>
+                <th>分数</th>
+                <th>时间</th>
+              </tr>
+            </thead>
+            <tbody>
+              {history.map((h) => (
+                <tr key={h.id}>
+                  <td>{h.company}</td>
+                  <td>{h.title}</td>
+                  <td>{h.score}</td>
+                  <td>{new Date(h.created_at).toLocaleString("zh-CN")}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
       )}
     </div>
   );
