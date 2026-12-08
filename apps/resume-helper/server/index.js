@@ -1,6 +1,9 @@
 import express from "express";
+import path from "node:path";
 import pg from "pg";
+import multer from "multer";
 import { chatJSON } from "./lib/glm.js";
+import { extractText } from "./lib/extractText.js";
 
 const { ZAI_API_KEY, PORT } = process.env;
 // 没配 DATABASE_URL 时默认连本机同名库
@@ -10,6 +13,36 @@ const hasKey = !!ZAI_API_KEY && ZAI_API_KEY !== "your-key-here";
 
 const app = express();
 app.use(express.json({ limit: "2mb" }));
+
+// 文件上传：存到 uploads/ 目录，单文件上限 10MB，白名单校验扩展名
+// 文件名策略：时间戳前缀防冲突，保留净化后的原名和扩展名（不用用户名直接写盘，防路径穿越）
+// 文件名策略：时间戳前缀防冲突，保留净化后的原名和扩展名（不用用户原名直接写盘，防路径穿越）
+// multer 已知问题：非 ASCII 原名按 latin1 解码会变乱码，这里尝试转回 utf8
+function fixMojibake(name) {
+  if (!/^[\x00-\xff]+$/.test(name)) return name; // 含正常多字节字符，说明没乱码
+  try {
+    const decoded = Buffer.from(name, "latin1").toString("utf8");
+    if (!decoded.includes("\uFFFD")) return decoded;
+  } catch {}
+  return name;
+}
+const storage = multer.diskStorage({
+  destination: "uploads/",
+  filename: (_req, file, cb) => {
+    const original = fixMojibake(file.originalname);
+    const ext = path.extname(original).toLowerCase();
+    const base = path.basename(original, ext).replace(/[^\w\u4e00-\u9fa5-]+/g, "_").slice(0, 60);
+    cb(null, `${Date.now()}-${base || "resume"}${ext}`);
+  },
+});
+const upload = multer({
+  storage,
+  limits: { fileSize: 10 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    const ok = [".txt", ".md", ".docx", ".pdf"].some((ext) => file.originalname.toLowerCase().endsWith(ext));
+    cb(ok ? null : new Error("仅支持 txt / md / docx / pdf 格式"), ok);
+  },
+});
 
 // 开发期跨域：Vite(5173) -> API(8787)
 app.use((req, res, next) => {
@@ -21,6 +54,22 @@ app.use((req, res, next) => {
 });
 
 app.get("/api/health", (_req, res) => res.json({ ok: true, service: "resume-helper" }));
+
+// 上传简历：存文件 + 解析文本，返回给前端回填（此时不入库，点"开始分析"才入库）
+app.post("/api/upload", upload.single("resume"), async (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: "没有收到文件" });
+    const text = await extractText(req.file.path, req.file.originalname);
+    res.json({
+      text,
+      file_name: fixMojibake(req.file.originalname),
+      file_type: req.file.originalname.toLowerCase().match(/\.(txt|md|docx|pdf)$/)?.[1] ?? "txt",
+      file_path: req.file.path,
+    });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
 
 const ANALYZE_SYSTEM = `你是资深的 AI 应用方向技术面试官和简历顾问。
 先从 JD 文本里提取公司名和岗位名（提取不到就填 null）。
@@ -48,14 +97,14 @@ const MOCK_REPORT = {
 
 // 一次分析的入库动作：JD、简历、报告三连
 // 公司/岗位优先用户手填，其次 AI 提取（Human-in-the-loop）
-async function saveAnalysis(resumeText, jdText, report, company, title, sourceUrl) {
+async function saveAnalysis(resumeText, jdText, report, meta, company, title, sourceUrl) {
   const jdRow = await pool.query(
     "INSERT INTO jds (company, title, content, source_url) VALUES ($1,$2,$3,$4) RETURNING id",
     [company || "未填写", title || "目标岗位", jdText, sourceUrl || null]
   );
   const resumeRow = await pool.query(
     "INSERT INTO resumes (file_name, file_type, file_path, raw_text) VALUES ($1,$2,$3,$4) RETURNING id",
-    ["粘贴文本", "text", "none", resumeText]
+    [meta.fileName || "粘贴文本", meta.fileType || "text", meta.filePath || "none", resumeText]
   );
   const reportRow = await pool.query(
     "INSERT INTO reports (resume_id, jd_id, score, report) VALUES ($1,$2,$3,$4) RETURNING id",
@@ -65,21 +114,16 @@ async function saveAnalysis(resumeText, jdText, report, company, title, sourceUr
 }
 
 app.post("/api/analyze", async (req, res) => {
-  const { resumeText, jdText, company, title, sourceUrl } = req.body ?? {};
+  const { resumeText, jdText, company, title, sourceUrl, fileName, fileType, filePath } = req.body ?? {};
   if (!resumeText || !jdText) {
     return res.status(400).json({ error: "resumeText 和 jdText 必填" });
   }
+  const meta = { fileName, fileType, filePath };
 
   if (!hasKey) {
     // 演示模式：也走完整入库流程，保证数据闭环
     try {
-      await saveAnalysis(
-        resumeText, jdText, MOCK_REPORT,
-        company || MOCK_REPORT.extracted?.company,
-        title || MOCK_REPORT.extracted?.title,
-        sourceUrl
-      );
-      const id = await saveAnalysis(resumeText, jdText, MOCK_REPORT, company, title, sourceUrl);
+      const id = await saveAnalysis(resumeText, jdText, MOCK_REPORT, meta, company, title, sourceUrl);
       return res.json({ id, report: MOCK_REPORT, mock: true });
     } catch (err) {
       return res.status(500).json({ error: err.message });
@@ -93,7 +137,7 @@ app.post("/api/analyze", async (req, res) => {
   );
   const resumeRow = await pool.query(
     "INSERT INTO resumes (file_name, file_type, file_path, raw_text) VALUES ($1,$2,$3,$4) RETURNING id",
-    ["粘贴文本", "text", "none", resumeText]
+    [meta.fileName || "粘贴文本", meta.fileType || "text", meta.filePath || "none", resumeText]
   );
 
   try {
@@ -123,6 +167,23 @@ app.post("/api/analyze", async (req, res) => {
   }
 });
 
+// multer 的校验错误需要一个错误处理中间件兜住，否则返回的是 HTML
+app.use((err, _req, res, _next) => {
+  res.status(400).json({ error: err.message });
+});
+
+// 历史记录：最近 20 次分析，带简历和岗位信息
+app.get("/api/history", async (_req, res) => {
+  const { rows } = await pool.query(
+    `SELECT r.id, rs.file_name, j.company, j.title, r.score, r.created_at
+     FROM reports r
+     JOIN resumes rs ON rs.id = r.resume_id
+     JOIN jds j ON j.id = r.jd_id
+     ORDER BY r.created_at DESC LIMIT 20`
+  );
+  res.json({ history: rows });
+});
+
 // 单份报告详情：报告本体 + 当时分析的简历和 JD 原文
 app.get("/api/report/:id", async (req, res) => {
   const { rows } = await pool.query(
@@ -137,18 +198,6 @@ app.get("/api/report/:id", async (req, res) => {
   );
   if (!rows[0]) return res.status(404).json({ error: "报告不存在" });
   res.json({ report: rows[0] });
-});
-
-// 历史记录：最近 20 次分析，带简历和岗位信息
-app.get("/api/history", async (_req, res) => {
-  const { rows } = await pool.query(
-    `SELECT r.id, rs.file_name, j.company, j.title, r.score, r.created_at
-     FROM reports r
-     JOIN resumes rs ON rs.id = r.resume_id
-     JOIN jds j ON j.id = r.jd_id
-     ORDER BY r.created_at DESC LIMIT 20`
-  );
-  res.json({ history: rows });
 });
 
 const port = PORT ?? 8787;
