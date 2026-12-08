@@ -25,15 +25,18 @@ let totalTokens = 0; // 本次会话累计 token
 const rl = readline.createInterface({ input, output });
 console.log(`已连接 ${GLM_MODEL}，直接输入开始聊天，/exit 退出\n`);
 
-while (true) {
+let running = true;
+while (running) {
   const userText = (await rl.question("你 > ")).trim();
   if (!userText) continue;             // 空输入跳过
-  if (userText === "/exit") break;     // 退出
 
-  // 命令分发：以 / 开头的输入是命令，不发给模型
+  // 命令分发：以 / 开头的输入是命令，不发给模型（/exit 也不例外）
   if (userText.startsWith("/")) {
     const [cmd] = userText.split(/\s+/);
     switch (cmd) {
+      case "/exit":
+        running = false; // switch 里的 break 只能跳出 switch，退出循环要靠标志位
+        break;
       case "/clear":
         messages.splice(1); // 保留 index 0 的 system prompt，只清对话历史
         console.log(`已清空对话历史（当前 ${messages.length} 条）\n`);
