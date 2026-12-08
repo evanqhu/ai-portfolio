@@ -1,122 +1,127 @@
-import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
-import './App.css'
+import { useState } from "react";
+import "./App.css";
 
-function App() {
-  const [count, setCount] = useState(0)
-
-  return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
-        </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.tsx</code> and save to test <code>HMR</code>
-          </p>
-        </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
-      </section>
-
-      <div className="ticks"></div>
-
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
-
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
-  )
+interface Report {
+  score: number;
+  summary: string;
+  gaps: { item: string; severity: string; advice: string }[];
+  highlights: string[];
+  rewrites: { original: string; rewritten: string }[];
+  interviewQuestions: string[];
+  extracted?: { company: string | null; title: string | null };
 }
 
-export default App
+export default function App() {
+  const [resumeText, setResumeText] = useState("");
+  const [jdText, setJdText] = useState("");
+  const [company, setCompany] = useState("");
+  const [title, setTitle] = useState("");
+  const [sourceUrl, setSourceUrl] = useState("");
+  const [report, setReport] = useState<Report | null>(null);
+  const [mock, setMock] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+
+  async function analyze() {
+    if (!resumeText.trim() || !jdText.trim()) {
+      setError("简历和 JD 都要填才能分析哦");
+      return;
+    }
+    setLoading(true);
+    setError("");
+    try {
+      const res = await fetch("/api/analyze", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ resumeText, jdText, company, title, sourceUrl }),
+      });
+      const data = await res.json();
+      if (data.error) {
+        setError(data.error);
+        return;
+      }
+      setReport(data.report);
+      setMock(!!data.mock);
+      // AI 提取的预填逻辑：只填空着的框，手填的优先（Human-in-the-loop）
+      const extracted = data.report.extracted;
+      if (extracted) {
+        if (!company && extracted.company) setCompany(extracted.company);
+        if (!title && extracted.title) setTitle(extracted.title);
+      }
+    } catch (err) {
+      setError("请求失败：" + err);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <div className="app">
+      <h1>简历助手 · AI 匹配分析</h1>
+
+      <div className="meta-inputs">
+        <input value={company} onChange={(e) => setCompany(e.target.value)} placeholder="公司名（AI 会自动提取，可改）" />
+        <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="岗位名（AI 会自动提取，可改）" />
+        <input value={sourceUrl} onChange={(e) => setSourceUrl(e.target.value)} placeholder="JD 链接（可选）" />
+      </div>
+
+      <div className="inputs">
+        <textarea value={resumeText} onChange={(e) => setResumeText(e.target.value)} placeholder="粘贴你的简历全文…" />
+        <textarea value={jdText} onChange={(e) => setJdText(e.target.value)} placeholder="粘贴目标职位 JD 全文…" />
+      </div>
+
+      <button onClick={analyze} disabled={loading || !resumeText.trim() || !jdText.trim()}>
+        {loading ? "分析中…" : "开始分析"}
+      </button>
+      {mock && <p className="mock">演示模式：后端未配置 key，返回固定示例报告</p>}
+      {error && <p className="error">{error}</p>}
+
+      {report && (
+        <div className="report">
+          <div className="score">
+            {report.score}
+            <small> / 100 匹配度</small>
+          </div>
+          <p>{report.summary}</p>
+
+          <section>
+            <h2>差距与补齐建议</h2>
+            {report.gaps.map((g, i) => (
+              <div key={i}>
+                <span className={`badge ${g.severity}`}>{g.severity}</span> {g.item} —— {g.advice}
+              </div>
+            ))}
+          </section>
+
+          <section>
+            <h2>值得强调的亮点</h2>
+            <ul>
+              {report.highlights.map((h, i) => (
+                <li key={i}>{h}</li>
+              ))}
+            </ul>
+          </section>
+
+          <section>
+            <h2>简历改写建议</h2>
+            {report.rewrites.map((rw, i) => (
+              <div className="rewrite" key={i}>
+                <del>{rw.original}</del>
+                <div>→ {rw.rewritten}</div>
+              </div>
+            ))}
+          </section>
+
+          <section>
+            <h2>可能的面试题</h2>
+            <ul>
+              {report.interviewQuestions.map((q, i) => (
+                <li key={i}>{q}</li>
+              ))}
+            </ul>
+          </section>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -23,8 +23,10 @@ app.use((req, res, next) => {
 app.get("/api/health", (_req, res) => res.json({ ok: true, service: "resume-helper" }));
 
 const ANALYZE_SYSTEM = `你是资深的 AI 应用方向技术面试官和简历顾问。
-对比用户简历和目标职位 JD，只输出严格 JSON，不要任何多余文字，结构如下：
+先从 JD 文本里提取公司名和岗位名（提取不到就填 null）。
+然后对比用户简历和目标职位 JD，只输出严格 JSON，不要任何多余文字，结构如下：
 {
+  "extracted": { "company": "<JD 中提到的公司名或 null>", "title": "<JD 中的岗位名或 null>" },
   "score": <0-100 的匹配度整数>,
   "summary": "<一句话总评>",
   "gaps": [{ "item": "<缺失的技能或经验>", "severity": "<high|medium|low>", "advice": "<补齐建议>" }],
@@ -35,6 +37,7 @@ const ANALYZE_SYSTEM = `你是资深的 AI 应用方向技术面试官和简历�
 
 // 没配 key 时的演示数据，前端可以先行开发
 const MOCK_REPORT = {
+  extracted: { company: "演示科技有限公司", title: "AI 应用工程师" },
   score: 72,
   summary: "演示模式：前端可以用这份固定报告联调界面。",
   gaps: [{ item: "RAG 项目经验", severity: "high", advice: "做一个小型文档问答 demo" }],
@@ -44,10 +47,11 @@ const MOCK_REPORT = {
 };
 
 // 一次分析的入库动作：JD、简历、报告三连
-async function saveAnalysis(resumeText, jdText, report) {
+// 公司/岗位优先用户手填，其次 AI 提取（Human-in-the-loop）
+async function saveAnalysis(resumeText, jdText, report, company, title, sourceUrl) {
   const jdRow = await pool.query(
-    "INSERT INTO jds (company, title, content) VALUES ($1,$2,$3) RETURNING id",
-    ["未填写", "目标岗位", jdText]
+    "INSERT INTO jds (company, title, content, source_url) VALUES ($1,$2,$3,$4) RETURNING id",
+    [company || "未填写", title || "目标岗位", jdText, sourceUrl || null]
   );
   const resumeRow = await pool.query(
     "INSERT INTO resumes (file_name, file_type, file_path, raw_text) VALUES ($1,$2,$3,$4) RETURNING id",
@@ -60,7 +64,7 @@ async function saveAnalysis(resumeText, jdText, report) {
 }
 
 app.post("/api/analyze", async (req, res) => {
-  const { resumeText, jdText } = req.body ?? {};
+  const { resumeText, jdText, company, title, sourceUrl } = req.body ?? {};
   if (!resumeText || !jdText) {
     return res.status(400).json({ error: "resumeText 和 jdText 必填" });
   }
@@ -68,17 +72,22 @@ app.post("/api/analyze", async (req, res) => {
   if (!hasKey) {
     // 演示模式：也走完整入库流程，保证数据闭环
     try {
-      await saveAnalysis(resumeText, jdText, MOCK_REPORT);
+      await saveAnalysis(
+        resumeText, jdText, MOCK_REPORT,
+        company || MOCK_REPORT.extracted?.company,
+        title || MOCK_REPORT.extracted?.title,
+        sourceUrl
+      );
       return res.json({ report: MOCK_REPORT, mock: true });
     } catch (err) {
       return res.status(500).json({ error: err.message });
     }
   }
 
-  // ① 入库：JD 和简历先各存一条，拿到 id
+  // ① 入库：JD 和简历先各存一条（公司/岗位先用占位，分析完回填）
   const jdRow = await pool.query(
-    "INSERT INTO jds (company, title, content) VALUES ($1,$2,$3) RETURNING id",
-    ["未填写", "目标岗位", jdText]
+    "INSERT INTO jds (company, title, content, source_url) VALUES ($1,$2,$3,$4) RETURNING id",
+    [company || "未填写", title || "目标岗位", jdText, sourceUrl || null]
   );
   const resumeRow = await pool.query(
     "INSERT INTO resumes (file_name, file_type, file_path, raw_text) VALUES ($1,$2,$3,$4) RETURNING id",
@@ -86,19 +95,27 @@ app.post("/api/analyze", async (req, res) => {
   );
 
   try {
-    // ② 调 GLM 生成报告
+    // ② 调 GLM：提取 + 分析一次完成
     const report = await chatJSON(
       ANALYZE_SYSTEM,
       `【简历】\n${resumeText}\n\n【目标职位 JD】\n${jdText}`
     );
 
-    // ③ 报告入库：外键关联到简历和 JD，score 提出来方便排序
+    // ③ 回填公司/岗位：用户手填 > AI 提取 > 占位符（Human-in-the-loop）
+    const finalCompany = company || report.extracted?.company || "未填写";
+    const finalTitle = title || report.extracted?.title || "目标岗位";
+    await pool.query(
+      "UPDATE jds SET company = $1, title = $2 WHERE id = $3",
+      [finalCompany, finalTitle, jdRow.rows[0].id]
+    );
+
+    // ④ 报告入库：外键关联到简历和 JD，score 提出来方便排序
     await pool.query(
       "INSERT INTO reports (resume_id, jd_id, score, report) VALUES ($1,$2,$3,$4)",
       [resumeRow.rows[0].id, jdRow.rows[0].id, report.score ?? 0, report]
     );
 
-    res.json({ report });
+    res.json({ report, extracted: report.extracted ?? null });
   } catch (err) {
     res.status(502).json({ error: err.message });
   }
