@@ -57,10 +57,11 @@ async function saveAnalysis(resumeText, jdText, report, company, title, sourceUr
     "INSERT INTO resumes (file_name, file_type, file_path, raw_text) VALUES ($1,$2,$3,$4) RETURNING id",
     ["粘贴文本", "text", "none", resumeText]
   );
-  await pool.query(
-    "INSERT INTO reports (resume_id, jd_id, score, report) VALUES ($1,$2,$3,$4)",
+  const reportRow = await pool.query(
+    "INSERT INTO reports (resume_id, jd_id, score, report) VALUES ($1,$2,$3,$4) RETURNING id",
     [resumeRow.rows[0].id, jdRow.rows[0].id, report.score ?? 0, report]
   );
+  return reportRow.rows[0].id;
 }
 
 app.post("/api/analyze", async (req, res) => {
@@ -78,7 +79,8 @@ app.post("/api/analyze", async (req, res) => {
         title || MOCK_REPORT.extracted?.title,
         sourceUrl
       );
-      return res.json({ report: MOCK_REPORT, mock: true });
+      const id = await saveAnalysis(resumeText, jdText, MOCK_REPORT, company, title, sourceUrl);
+      return res.json({ id, report: MOCK_REPORT, mock: true });
     } catch (err) {
       return res.status(500).json({ error: err.message });
     }
@@ -110,12 +112,12 @@ app.post("/api/analyze", async (req, res) => {
     );
 
     // ④ 报告入库：外键关联到简历和 JD，score 提出来方便排序
-    await pool.query(
-      "INSERT INTO reports (resume_id, jd_id, score, report) VALUES ($1,$2,$3,$4)",
+    const reportRow = await pool.query(
+      "INSERT INTO reports (resume_id, jd_id, score, report) VALUES ($1,$2,$3,$4) RETURNING id",
       [resumeRow.rows[0].id, jdRow.rows[0].id, report.score ?? 0, report]
     );
 
-    res.json({ report, extracted: report.extracted ?? null });
+    res.json({ id: reportRow.rows[0].id, report, extracted: report.extracted ?? null });
   } catch (err) {
     res.status(502).json({ error: err.message });
   }

@@ -55,3 +55,15 @@ table.history th, table.history td {
   border-bottom: 1px solid #e2e8f0;
 }
 table.history th { color: #64748b; font-weight: 500; }
+table.history tr { cursor: pointer; }
+table.history tbody tr:hover { background: #f1f5f9; }
+.back { display: inline-block; margin-bottom: 12px; color: #2563eb; text-decoration: none; }
+p.meta { color: #64748b; font-size: 14px; }
+.source-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: #f8fafc;
+  padding: 12px;
+  border-radius: 6px;
+  font-size: 13px;
+}
