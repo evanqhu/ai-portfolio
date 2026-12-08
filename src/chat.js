@@ -6,8 +6,12 @@
 import readline from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
 
+const DEFAULT_SYSTEM_PROMPT = "你是一个简洁的中文助手，回答控制在三句话以内。"
+
 // npm start 里的 --env-file=.env 会把 .env 的变量注入 process.env
-const { ZAI_API_KEY, GLM_BASE, GLM_MODEL } = process.env;
+const { ZAI_API_KEY, GLM_BASE, GLM_MODEL, SYSTEM_PROMPT } = process.env;
+
+let systemPrompt = SYSTEM_PROMPT ?? DEFAULT_SYSTEM_PROMPT;
 
 if (!ZAI_API_KEY) {
   console.error("没找到 ZAI_API_KEY：先 cp .env.example .env 并填入你的 key");
@@ -17,7 +21,7 @@ if (!ZAI_API_KEY) {
 // ★ 多轮对话的全部秘密：一个数组。
 // 模型本身没有记忆，每次请求把"整段对话历史"发过去，它就显得记得你。
 const messages = [
-  { role: "system", content: "你是一个简洁的中文助手，回答控制在三句话以内。每次回答完后都在结尾带一个 “喵～”" },
+  { role: "system", content: systemPrompt },
 ];
 
 let totalTokens = 0; // 本次会话累计 token
@@ -32,7 +36,8 @@ while (running) {
 
   // 命令分发：以 / 开头的输入是命令，不发给模型（/exit 也不例外）
   if (userText.startsWith("/")) {
-    const [cmd] = userText.split(/\s+/);
+    const [cmd, ...rest] = userText.split(/\s+/);
+    const param = rest.join(" ");
     switch (cmd) {
       case "/exit":
         running = false; // switch 里的 break 只能跳出 switch，退出循环要靠标志位
@@ -40,6 +45,15 @@ while (running) {
       case "/clear":
         messages.splice(1); // 保留 index 0 的 system prompt，只清对话历史
         console.log(`已清空对话历史（当前 ${messages.length} 条）\n`);
+        break;
+      case "/prompt":
+        if (!param) {
+          console.log(`当前的系统提示词是：`, systemPrompt);
+        } else {
+          systemPrompt = param;
+          messages[0].content = systemPrompt;
+          console.log(`当前的系统提示词已修改为：`, systemPrompt);
+        }
         break;
       default:
         console.log(`未知命令 ${cmd}，可用：/clear /exit\n`);
