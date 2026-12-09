@@ -172,6 +172,16 @@ app.use((err, _req, res, _next) => {
   res.status(400).json({ error: err.message });
 });
 
+// 删除报告：只删 reports 行，resumes 和 jds 是资产，保留
+app.delete("/api/report/:id", async (req, res) => {
+  const { rowCount } = await pool.query(
+    "DELETE FROM reports WHERE id = $1",
+    [Number(req.params.id)]
+  );
+  if (rowCount === 0) return res.status(404).json({ error: "报告不存在" });
+  res.json({ ok: true });
+});
+
 // 历史记录：最近 20 次分析，带简历和岗位信息
 app.get("/api/history", async (_req, res) => {
   const { rows } = await pool.query(

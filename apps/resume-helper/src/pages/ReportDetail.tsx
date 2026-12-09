@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import ReportView from "../components/ReportView";
 import { apiUrl } from "../api";
 import type { Report } from "../types";
@@ -20,6 +20,8 @@ export default function ReportDetail() {
   const { id } = useParams();
   const [detail, setDetail] = useState<Detail | null>(null);
   const [error, setError] = useState("");
+  const [deleting, setDeleting] = useState(false);
+  const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -48,6 +50,21 @@ export default function ReportDetail() {
         <Link className="back" to="/">← 返回首页</Link>
       </div>
     );
+  async function handleDelete() {
+    if (!confirm("确定删除这份报告吗？删除后不可恢复。")) return;
+    setDeleting(true);
+    try {
+      const res = await fetch(apiUrl(`/api/report/${id}`), { method: "DELETE" });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error ?? "删除失败");
+      navigate("/");
+    } catch (err) {
+      setError("删除失败：" + err);
+    } finally {
+      setDeleting(false);
+    }
+  }
+
   if (!detail) return null;
 
   return (
@@ -57,6 +74,12 @@ export default function ReportDetail() {
       <p className="meta">
         {detail.company} · {detail.title} · {new Date(detail.created_at).toLocaleString("zh-CN")}
       </p>
+
+      <div className="actions">
+        <button className="danger" onClick={handleDelete} disabled={deleting}>
+          {deleting ? "删除中…" : "删除此报告"}
+        </button>
+      </div>
 
       <ReportView report={detail.report} />
 
