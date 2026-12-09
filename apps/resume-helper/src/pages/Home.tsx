@@ -1,5 +1,6 @@
 import { useEffect, useState, type ChangeEvent } from "react";
 import { useNavigate } from "react-router-dom";
+import { apiUrl } from "../api";
 import type { HistoryItem } from "../types";
 
 export default function Home() {
@@ -17,7 +18,7 @@ export default function Home() {
 
   async function loadHistory() {
     try {
-      const res = await fetch("/api/history");
+      const res = await fetch(apiUrl("/api/history"));
       const data = await res.json();
       setHistory(data.history ?? []);
     } catch {
@@ -61,7 +62,7 @@ export default function Home() {
     setLoading(true);
     setError("");
     try {
-      const res = await fetch("/api/analyze", {
+      const res = await fetch(apiUrl("/api/analyze"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

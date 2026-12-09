@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import ReportView from "../components/ReportView";
+import { apiUrl } from "../api";
 import type { Report } from "../types";
 
 interface Detail {
@@ -24,7 +25,7 @@ export default function ReportDetail() {
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    fetch(`/api/report/${id}`)
+    fetch(apiUrl(`/api/report/${id}`))
       .then((r) => r.json())
       .then((data) => {
         if (data.error) setError(data.error);
