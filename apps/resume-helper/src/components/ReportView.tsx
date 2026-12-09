@@ -3,17 +3,19 @@ import type { Report } from "../types";
 export default function ReportView({ report }: { report: Report }) {
   return (
     <div className="report">
-      <div className="score">
-        {report.score}
-        <small> / 100 匹配度</small>
+      <div className="score-card">
+        <div className={`score ${report.score >= 80 ? "good" : report.score >= 60 ? "mid" : "low"}`}>
+          {report.score}
+          <small> / 100 匹配度</small>
+        </div>
+        <p className="summary">{report.summary}</p>
       </div>
-      <p>{report.summary}</p>
 
       <section>
         <h2>差距与补齐建议</h2>
         {report.gaps.map((g, i) => (
           <div key={i}>
-            <span className={`badge ${g.severity}`}>{g.severity}</span> {g.item} —— {g.advice}
+            <span className={`badge ${g.severity}`}>{g.severity === "high" ? "高" : g.severity === "medium" ? "中" : "低"}优先级</span> {g.item} —— {g.advice}
           </div>
         ))}
       </section>
